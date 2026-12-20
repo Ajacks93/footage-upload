@@ -25,9 +25,16 @@
   button.go { width:100%; margin-top:16px; padding:16px; border:0; border-radius:14px; background:var(--sky); color:#fff; font:600 17px/1 inherit; font-family:inherit; }
   button.go:disabled { background:#a9bfdc; }
   .list { margin-top:14px; }
-  .item { background:#fff; border-radius:12px; padding:10px 12px; margin-bottom:8px; }
+  .item { display:flex; gap:12px; align-items:center; background:#fff; border-radius:12px; padding:10px 12px; margin-bottom:8px; }
+  .thumb { flex:none; width:52px; height:52px; border-radius:8px; background:#e7edf5 center/cover no-repeat; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:var(--muted); letter-spacing:.06em; }
+  .item .body { flex:1; min-width:0; }
   .item .row { display:flex; justify-content:space-between; gap:8px; font-size:14px; }
-  .item .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .item .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .item .meta { color:var(--muted); font-size:13px; white-space:nowrap; }
+  .item .x { flex:none; width:36px; height:36px; border:0; border-radius:50%; background:#eef2f7; color:var(--muted); font-size:20px; line-height:1; }
+  .busy .item .x, .item.done .x { display:none; }
+  .summary { display:flex; justify-content:space-between; font-size:14px; color:var(--muted); margin:14px 2px 8px; }
+  .summary b { color:var(--ink); }
   .bar { height:6px; background:#e7edf5; border-radius:3px; margin-top:8px; overflow:hidden; }
   .bar i { display:block; height:100%; width:0; background:var(--sky); transition:width .2s; }
   .done .bar i { background:var(--ok); } .err .bar i { background:var(--bad); }
@@ -59,13 +66,14 @@
   </div>
 
   <h2>Photos and videos</h2>
-  <label class="pick">＋ Choose from your phone
+  <label class="pick"><span id="pickLabel">＋ Choose from your phone</span>
     <input type="file" id="files" accept="video/*,image/*" multiple>
   </label>
   <div class="note">Tip: on iPhone, tap <b>Options</b> in the picker and choose <b>Most Compatible: Off / Actual Size</b> to send full quality.</div>
 
-  <button class="go" id="go" disabled>Upload</button>
+  <div class="summary" id="summary" hidden><b id="count"></b><span id="total"></span></div>
   <div class="list" id="list"></div>
+  <button class="go" id="go" disabled>Submit</button>
   <div class="note">Keep this page open until every file says Done.</div>
 </main>
 <script>
@@ -107,16 +115,56 @@
   if (codeEl.value) document.getElementById('codeBox').hidden = false;
 
   var btns = document.querySelectorAll('.store');
+  // The files picked so far, each with its row in the list (like WeTransfer).
+  var picked = [], busy = false;
+  function mb(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB'; }
+  function isVideo(f) { return f.type.indexOf('video') === 0 || /\.(mov|mp4|m4v|avi|mts|mxf|r3d|braw)$/i.test(f.name); }
+
   function paint() {
     btns.forEach(function (b) { b.classList.toggle('on', b.dataset.code === store); });
-    goEl.disabled = !(store && filesEl.files.length);
-    goEl.textContent = filesEl.files.length ? 'Upload ' + filesEl.files.length + ' file' + (filesEl.files.length > 1 ? 's' : '') : 'Upload';
+    var n = picked.length, total = picked.reduce(function (t, p) { return t + p.file.size; }, 0);
+    document.getElementById('summary').hidden = !n;
+    document.getElementById('count').textContent = n + ' item' + (n === 1 ? '' : 's');
+    document.getElementById('total').textContent = mb(total);
+    document.getElementById('pickLabel').textContent = n ? '＋ Add more' : '＋ Choose from your phone';
+    if (!busy) { goEl.disabled = !(store && n); goEl.textContent = 'Submit'; }
   }
-  btns.forEach(function (b) { b.onclick = function () { store = b.dataset.code; ls('mf_store', store); paint(); }; });
-  filesEl.onchange = paint;
-  paint();
 
-  function mb(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'; }
+  function addRow(file) {
+    var d = document.createElement('div');
+    d.className = 'item';
+    d.innerHTML = '<div class="thumb"></div><div class="body"><div class="row"><span class="name"></span><span class="state meta"></span></div>' +
+      '<div class="meta size"></div><div class="bar" hidden><i></i></div></div><button class="x" aria-label="Remove">×</button>';
+    d.querySelector('.name').textContent = file.name;
+    d.querySelector('.size').textContent = mb(file.size) + (isVideo(file) ? ' · Video' : ' · Photo');
+    var th = d.querySelector('.thumb');
+    if (/^image\/(jpeg|png|gif|webp)/.test(file.type)) {
+      th.style.backgroundImage = 'url(' + URL.createObjectURL(file) + ')';
+    } else {
+      th.textContent = isVideo(file) ? 'VIDEO' : 'PHOTO';
+    }
+    var entry = { file: file, row: d };
+    d.querySelector('.x').onclick = function () {
+      picked = picked.filter(function (p) { return p !== entry; });
+      d.remove(); paint();
+    };
+    listEl.appendChild(d);
+    picked.push(entry);
+  }
+
+  btns.forEach(function (b) { b.onclick = function () { store = b.dataset.code; ls('mf_store', store); paint(); }; });
+  filesEl.onchange = function () {
+    if (busy) return;
+    // Clear rows from a finished batch before starting a new one.
+    listEl.querySelectorAll('.item.done').forEach(function (r) { r.remove(); });
+    Array.prototype.forEach.call(filesEl.files, function (f) {
+      var dup = picked.some(function (p) { return p.file.name === f.name && p.file.size === f.size && p.file.lastModified === f.lastModified; });
+      if (!dup) addRow(f);
+    });
+    filesEl.value = '';
+    paint();
+  };
+  paint();
 
   // No cookies are sent, so the phone's Google accounts never matter.
   async function api(body) {
@@ -155,6 +203,7 @@
 
   async function sendOne(file, row) {
     var bar = row.querySelector('i'), state = row.querySelector('.state');
+    row.querySelector('.bar').hidden = false;
     function prog(n) { bar.style.width = Math.round(100 * n / file.size) + '%'; state.textContent = Math.round(100 * n / file.size) + '%'; }
     state.textContent = 'Starting…';
     var f = fields(file); f.action = 'start';
@@ -180,24 +229,20 @@
   goEl.onclick = async function () {
     ls('mf_who', whoEl.value.trim());
     if (codeEl.value.trim()) ls('mf_code', codeEl.value.trim());
-    var files = Array.prototype.slice.call(filesEl.files);
-    goEl.disabled = true; goEl.textContent = 'Uploading…';
-    var rows = files.map(function (f) {
-      var d = document.createElement('div');
-      d.className = 'item';
-      d.innerHTML = '<div class="row"><span class="name"></span><span class="state">Waiting</span></div><div class="bar"><i></i></div>';
-      d.querySelector('.name').textContent = f.name + ' · ' + mb(f.size);
-      listEl.appendChild(d);
-      return d;
-    });
+    var batch = picked.slice();
+    busy = true; listEl.classList.add('busy');
+    goEl.disabled = true; goEl.textContent = 'Sending…';
+    batch.forEach(function (p) { p.row.classList.remove('err'); p.row.querySelector('.state').textContent = 'Waiting'; });
     var ok = 0;
-    for (var i = 0; i < files.length; i++) {
-      try { await sendOne(files[i], rows[i]); ok++; }
-      catch (e) { rows[i].classList.add('err'); rows[i].querySelector('.state').textContent = (e && e.message) || 'Failed'; }
+    for (var i = 0; i < batch.length; i++) {
+      goEl.textContent = 'Sending ' + (i + 1) + ' of ' + batch.length + '…';
+      try { await sendOne(batch[i].file, batch[i].row); ok++; picked = picked.filter(function (p) { return p !== batch[i]; }); }
+      catch (e) { batch[i].row.classList.add('err'); batch[i].row.querySelector('.state').textContent = (e && e.message) || 'Failed'; }
     }
-    goEl.textContent = ok === files.length ? 'All ' + ok + ' uploaded ✓' : ok + ' of ' + files.length + ' uploaded';
-    filesEl.value = '';
-    setTimeout(paint, 4000);
+    busy = false; listEl.classList.remove('busy');
+    paint();
+    goEl.textContent = ok === batch.length ? 'All ' + ok + ' sent ✓' : ok + ' of ' + batch.length + ' sent. Tap Submit to retry';
+    goEl.disabled = !picked.length;
   };
 })();
 </script>
