@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upload footage</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --ink:#0f1b2d; --sky:#2f80ed; --muted:#6b7a90; --bg:#f4f7fb; --ok:#1e9e5a; --bad:#d64545; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font:16px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--ink); color:#fff; padding:22px 20px 18px; }
+  header .tag { font-size:12px; letter-spacing:.18em; opacity:.7; }
+  header h1 { margin:4px 0 0; font-size:24px; }
+  main { padding:18px 16px 40px; max-width:560px; margin:0 auto; }
+  h2 { font-size:13px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); margin:22px 0 10px; }
+  .stores { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .store { border:2px solid #dbe3ee; background:#fff; border-radius:14px; padding:14px 12px; text-align:left; font:inherit; color:inherit; }
+  .store b { display:block; font-size:26px; letter-spacing:.04em; }
+  .store span { color:var(--muted); font-size:14px; }
+  .store.on { border-color:var(--sky); box-shadow:0 0 0 3px rgba(47,128,237,.15); }
+  input[type=text], input[type=password] { width:100%; padding:14px; font:inherit; border:2px solid #dbe3ee; border-radius:12px; background:#fff; }
+  .pick { display:block; width:100%; padding:18px; border-radius:14px; border:2px dashed #b9c6d8; background:#fff; text-align:center; font-weight:600; color:var(--sky); }
+  .pick input { display:none; }
+  button.go { width:100%; margin-top:16px; padding:16px; border:0; border-radius:14px; background:var(--sky); color:#fff; font:600 17px/1 inherit; font-family:inherit; }
+  button.go:disabled { background:#a9bfdc; }
+  .list { margin-top:14px; }
+  .item { background:#fff; border-radius:12px; padding:10px 12px; margin-bottom:8px; }
+  .item .row { display:flex; justify-content:space-between; gap:8px; font-size:14px; }
+  .item .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar { height:6px; background:#e7edf5; border-radius:3px; margin-top:8px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--sky); transition:width .2s; }
+  .done .bar i { background:var(--ok); } .err .bar i { background:var(--bad); }
+  .err .state { color:var(--bad); } .done .state { color:var(--ok); }
+  .here { background:#fff; border:2px solid var(--sky); border-radius:14px; padding:14px; margin-top:6px; }
+  .here span { display:block; color:var(--muted); font-size:13px; }
+  .here b { font-size:22px; }
+  .note { color:var(--muted); font-size:13px; margin-top:10px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="tag">✈ THE FOOTAGE MANIFEST</div>
+  <h1>Upload footage</h1>
+</header>
+<main id="main">
+  <div id="here" class="here" hidden><span>Uploading to</span><b id="hereName"></b></div>
+  <div id="pickStore">
+    <h2>Which store?</h2>
+    <div class="stores" id="stores"></div>
+  </div>
+
+  <h2>Your name</h2>
+  <input type="text" id="who" placeholder="e.g. Tara" autocomplete="name">
+  <div id="codeBox" hidden>
+    <h2>Upload code</h2>
+    <input type="password" id="code" placeholder="Code from Alan">
+  </div>
+
+  <h2>Photos and videos</h2>
+  <label class="pick">＋ Choose from your phone
+    <input type="file" id="files" accept="video/*,image/*" multiple>
+  </label>
+  <div class="note">Tip: on iPhone, tap <b>Options</b> in the picker and choose <b>Most Compatible: Off / Actual Size</b> to send full quality.</div>
+
+  <button class="go" id="go" disabled>Upload</button>
+  <div class="list" id="list"></div>
+  <div class="note">Keep this page open until every file says Done.</div>
+</main>
+<script>
+(function () {
+  var API = 'https://script.google.com/macros/s/AKfycbxpX0eLnNlIdQg_Bi6f16dUa8wjaylHDa6eM7JTDeOALJVNbfIAeqY8wY1Jf-qQsE3t/exec';
+  var STORES = [
+    { code: 'NB', name: 'New Braunfels' },
+    { code: 'SO', name: 'Stone Oak' },
+    { code: 'LH', name: 'Lincoln Heights' },
+    { code: 'DR', name: 'Dominion Ridge' }
+  ];
+  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) { return ''; } }
+
+  var want = (new URLSearchParams(location.search).get('store') || '').toUpperCase();
+  var lockedStore = STORES.filter(function (s) { return s.code === want; })[0];
+  var store = lockedStore ? lockedStore.code : ls('mf_store');
+  var storesEl = document.getElementById('stores');
+  if (lockedStore) {
+    document.getElementById('here').hidden = false;
+    document.getElementById('hereName').textContent = lockedStore.name;
+    document.getElementById('pickStore').hidden = true;
+  } else {
+    STORES.forEach(function (s) {
+      var b = document.createElement('button');
+      b.className = 'store'; b.dataset.code = s.code;
+      b.innerHTML = '<b></b><span></span>';
+      b.querySelector('b').textContent = s.code; b.querySelector('span').textContent = s.name;
+      storesEl.appendChild(b);
+    });
+  }
+
+  var whoEl = document.getElementById('who');
+  var codeEl = document.getElementById('code');
+  var filesEl = document.getElementById('files');
+  var goEl = document.getElementById('go');
+  var listEl = document.getElementById('list');
+  whoEl.value = ls('mf_who');
+  codeEl.value = ls('mf_code');
+  if (codeEl.value) document.getElementById('codeBox').hidden = false;
+
+  var btns = document.querySelectorAll('.store');
+  function paint() {
+    btns.forEach(function (b) { b.classList.toggle('on', b.dataset.code === store); });
+    goEl.disabled = !(store && filesEl.files.length);
+    goEl.textContent = filesEl.files.length ? 'Upload ' + filesEl.files.length + ' file' + (filesEl.files.length > 1 ? 's' : '') : 'Upload';
+  }
+  btns.forEach(function (b) { b.onclick = function () { store = b.dataset.code; ls('mf_store', store); paint(); }; });
+  filesEl.onchange = paint;
+  paint();
+
+  function mb(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'; }
+
+  // No cookies are sent, so the phone's Google accounts never matter.
+  async function api(body) {
+    var r = await fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+    var j = await r.json();
+    if (!j.ok) {
+      if (/upload code/i.test(j.error || '')) document.getElementById('codeBox').hidden = false;
+      throw new Error(j.error || 'Something went wrong');
+    }
+    return j;
+  }
+  function fields(file) {
+    return { store: store, name: file.name, size: file.size, mimeType: file.type || '',
+      lastModified: file.lastModified, uploader: whoEl.value.trim(),
+      code: codeEl.value.trim(), origin: location.origin };
+  }
+
+  var CHUNK = 16 * 1024 * 1024; // multiple of 256 KB
+  function putChunk(url, file, start, onProg) {
+    return new Promise(function (resolve, reject) {
+      var end = Math.min(start + CHUNK, file.size);
+      var xhr = new XMLHttpRequest();
+      xhr.open('PUT', url, true);
+      xhr.setRequestHeader('Content-Range', 'bytes ' + start + '-' + (end - 1) + '/' + file.size);
+      xhr.upload.onprogress = function (e) { if (e.lengthComputable) onProg(start + e.loaded); };
+      xhr.onload = function () {
+        if (xhr.status === 200 || xhr.status === 201) resolve({ done: true });
+        else if (xhr.status === 308) resolve({ done: false, next: end });
+        else reject(new Error('Server said ' + xhr.status));
+      };
+      xhr.onerror = function () { reject(new Error('Network dropped')); };
+      xhr.send(file.slice(start, end));
+    });
+  }
+
+  async function sendOne(file, row) {
+    var bar = row.querySelector('i'), state = row.querySelector('.state');
+    function prog(n) { bar.style.width = Math.round(100 * n / file.size) + '%'; state.textContent = Math.round(100 * n / file.size) + '%'; }
+    state.textContent = 'Starting…';
+    var f = fields(file); f.action = 'start';
+    var url = (await api(f)).url;
+    var pos = 0, tries = 0;
+    while (true) {
+      try {
+        var r = await putChunk(url, file, pos, prog);
+        tries = 0;
+        if (r.done) break;
+        pos = r.next;
+      } catch (e) {
+        if (++tries > 5) throw e;
+        state.textContent = 'Retrying…';
+        await new Promise(function (ok) { setTimeout(ok, 2000 * tries); });
+      }
+    }
+    var l = fields(file); l.action = 'log';
+    api(l).catch(function () {});
+    row.classList.add('done'); bar.style.width = '100%'; state.textContent = 'Done ✓';
+  }
+
+  goEl.onclick = async function () {
+    ls('mf_who', whoEl.value.trim());
+    if (codeEl.value.trim()) ls('mf_code', codeEl.value.trim());
+    var files = Array.prototype.slice.call(filesEl.files);
+    goEl.disabled = true; goEl.textContent = 'Uploading…';
+    var rows = files.map(function (f) {
+      var d = document.createElement('div');
+      d.className = 'item';
+      d.innerHTML = '<div class="row"><span class="name"></span><span class="state">Waiting</span></div><div class="bar"><i></i></div>';
+      d.querySelector('.name').textContent = f.name + ' · ' + mb(f.size);
+      listEl.appendChild(d);
+      return d;
+    });
+    var ok = 0;
+    for (var i = 0; i < files.length; i++) {
+      try { await sendOne(files[i], rows[i]); ok++; }
+      catch (e) { rows[i].classList.add('err'); rows[i].querySelector('.state').textContent = (e && e.message) || 'Failed'; }
+    }
+    goEl.textContent = ok === files.length ? 'All ' + ok + ' uploaded ✓' : ok + ' of ' + files.length + ' uploaded';
+    filesEl.value = '';
+    setTimeout(paint, 4000);
+  };
+})();
+</script>
+</body>
+</html>
